@@ -1,0 +1,61 @@
+name: 'PhysMat Lab Mirror Guardrail (Pre-Release Verification Gate)'
+description: 'Deterministic automated verification & compliance guardrail blocking AI fake tests, Solidity div-before-mul arithmetic flaws, and pseudo-arb clause mismatches in CI/CD.'
+branding:
+  icon: 'check-circle'
+  color: 'blue'
+inputs:
+  mode:
+    description: 'Verification mode: code_integrity | solidity_math_guard | data_physics_guard'
+    required: false
+    default: 'code_integrity'
+  target_file:
+    description: 'Path to source/contract/JSON file to verify before merge or deployment'
+    required: true
+  api_endpoint:
+    description: 'Hosted PhysMat Lab Guardrail API endpoint'
+    required: false
+    default: 'https://api.physmatlab.com/v1/verify/guardrail'
+  api_key:
+    description: 'Optional PhysMat Lab Pro API key (PML-PRO-...)'
+    required: false
+    default: ''
+outputs:
+  verdict:
+    description: 'PASS or BLOCKED_FAIL'
+    value: ${{ steps.guard.outputs.verdict }}
+  receipt_hash:
+    description: 'SHA-256 deterministic proof receipt hash'
+    value: ${{ steps.guard.outputs.receipt_hash }}
+runs:
+  using: 'composite'
+  steps:
+    - name: Run PhysMat Mirror Verification Guardrail
+      id: guard
+      shell: bash
+      env:
+        GUARD_MODE: ${{ inputs.mode }}
+        TARGET_FILE: ${{ inputs.target_file }}
+        API_URL: ${{ inputs.api_endpoint }}
+        PML_KEY: ${{ inputs.api_key }}
+      run: |
+        node -e '
+          const fs = require("node:fs");
+          const mode = process.env.GUARD_MODE;
+          const raw = fs.readFileSync(process.env.TARGET_FILE, "utf8");
+          const body = mode === "data_physics_guard" ? { mode, ...JSON.parse(raw) } : { mode, code: raw };
+          const headers = { "content-type": "application/json" };
+          if (process.env.PML_KEY) headers["x-api-key"] = process.env.PML_KEY;
+          fetch(process.env.API_URL, { method: "POST", headers, body: JSON.stringify(body) })
+            .then((r) => r.json())
+            .then((res) => {
+              console.log(JSON.stringify(res, null, 2));
+              if (process.env.GITHUB_OUTPUT) {
+                fs.appendFileSync(process.env.GITHUB_OUTPUT, `verdict=${res.verdict || "BLOCKED_FAIL"}\nreceipt_hash=${res.receipt_hash || ""}\n`);
+              }
+              if (process.env.GITHUB_STEP_SUMMARY) {
+                fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### PhysMat Mirror Guardrail: ${res.verdict} (Score: ${res.score}/100)\n- Receipt: \`${res.receipt_hash || "n/a"}\`\n- Powered by [PhysMat Lab](https://physmatlab.com/?utm_source=github_marketplace&utm_campaign=mirror_guardrail_action)\n`);
+              }
+              process.exit(res.ok ? 0 : 1);
+            })
+            .catch((e) => { console.error(e); process.exit(1); });
+        '
